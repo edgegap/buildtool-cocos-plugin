@@ -36,7 +36,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 // Edgegap panel: sign in, build the server image, test it locally, upload it, deploy a test server.
 //
 // Where settings live:
-//   - API token and registry login: the Cocos Creator user profile ('global'), never the project folder.
+//   - API token and registry name: the Cocos Creator user profile ('global'), never the project folder.
 //   - Server settings (folder, image, port...): the project (settings/v2/packages/edgegap-extension.json),
 //     so a team or a sample repo shares them.
 //   - Last test deployment: project-local profile ('local', git-ignored).
@@ -47,11 +47,9 @@ const api_1 = require("../../core/api");
 const wf = __importStar(require("../../core/workflow"));
 const PKG = 'edgegap-extension';
 const UTM = 'utm_source=plugin_cocos&utm_medium=servers_quickstart_plugin&utm_content=plugin_button';
-// One-click sign-in, as in the Unity and Godot plugins: it shows a quick-start token, which also gets the registry login.
+// One-click sign-in, as in the Unity and Godot plugins: it shows an API token to paste below.
 const TOKEN_URL = `https://app.edgegap.com/?oneClick=true&${UTM}`;
-const DASHBOARD_URL = `https://app.edgegap.com/?${UTM}`;
 let token = '';
-let pendingToken = ''; // a valid regular API token waiting for a manual registry login
 let registry = null;
 let cfg;
 let deploymentId = '';
@@ -69,8 +67,6 @@ module.exports = Editor.Panel.define({
     $: {
         signedOut: '#signed-out', signedIn: '#signed-in', lblAccount: '#lbl-account',
         inpToken: '#inp-token', btnSignIn: '#btn-sign-in', btnSignOut: '#btn-sign-out', linkToken: '#link-token',
-        registryManual: '#registry-manual', inpRegProject: '#inp-reg-project', inpRegUser: '#inp-reg-user',
-        inpRegToken: '#inp-reg-token', btnRegSave: '#btn-reg-save', linkRegistry: '#link-registry',
         inpServerDir: '#inp-server-dir', lblDockerfile: '#lbl-dockerfile', btnDockerfile: '#btn-dockerfile',
         inpImage: '#inp-image', inpTag: '#inp-tag', btnNewTag: '#btn-new-tag',
         inpPort: '#inp-port', selProtocol: '#sel-protocol', chkTls: '#chk-tls', inpPortName: '#inp-port-name',
@@ -175,46 +171,13 @@ module.exports = Editor.Panel.define({
             }
             await this.step('Sign in', async () => {
                 this.log('Verifying token...');
-                try {
-                    registry = await new api_1.EdgegapApi(t).verifyAndGetRegistry();
-                }
-                catch (e) {
-                    if (!(e instanceof api_1.NotQuickStartTokenError))
-                        throw e;
-                    pendingToken = t;
-                    this.$.inpToken.value = '';
-                    this.$.registryManual.classList.remove('hidden');
-                    this.log(e.message);
-                    return;
-                }
+                registry = await new api_1.EdgegapApi(t).verifyAndGetRegistry();
                 token = t;
                 await setGlobal('token', token);
                 await setGlobal('registry', registry);
                 this.$.inpToken.value = '';
                 this.log(`Signed in. Registry ${registry.registryUrl}/${registry.project}`);
             });
-        },
-        // Regular API token: the developer pastes the registry login from the dashboard.
-        async useManualRegistry() {
-            const $ = this.$;
-            const reg = (0, api_1.manualRegistry)(String($.inpRegProject.value || ''), String($.inpRegUser.value || ''), String($.inpRegToken.value || ''));
-            if (!pendingToken) {
-                this.log('Verify your API token first.');
-                return;
-            }
-            if (!reg.project || !reg.username || !reg.token) {
-                this.log('Fill in Project, Username and Registry token.');
-                return;
-            }
-            token = pendingToken;
-            pendingToken = '';
-            registry = reg;
-            await setGlobal('token', token);
-            await setGlobal('registry', registry);
-            $.inpRegToken.value = '';
-            this.$.registryManual.classList.add('hidden');
-            this.log(`Signed in. Registry ${reg.registryUrl}/${reg.project}`);
-            this.refreshAuth();
         },
         async signOut() {
             token = '';
@@ -295,7 +258,8 @@ module.exports = Editor.Panel.define({
     async ready() {
         const $ = this.$;
         token = await getGlobal('token', '');
-        registry = await getGlobal('registry', null);
+        const savedReg = await getGlobal('registry', null);
+        registry = savedReg ? { registryUrl: savedReg.registryUrl, project: savedReg.project } : null; // older versions also saved a login
         const saved = await Editor.Profile.getProject(PKG, 'server');
         cfg = { ...wf.defaultConfig(Editor.Project.name || 'cocos-game'), ...(saved || {}) };
         cfg.port = { ...wf.DEFAULT_PORT, ...(saved?.port || {}) };
@@ -308,8 +272,6 @@ module.exports = Editor.Panel.define({
         $.btnSignIn.addEventListener('confirm', () => this.signIn());
         $.btnSignOut.addEventListener('confirm', () => this.signOut());
         $.linkToken.addEventListener('click', () => electron_1.shell.openExternal(TOKEN_URL));
-        $.linkRegistry.addEventListener('click', () => electron_1.shell.openExternal(DASHBOARD_URL));
-        $.btnRegSave.addEventListener('confirm', () => this.useManualRegistry());
         $.btnDockerfile.addEventListener('confirm', () => this.createDockerfile());
         $.btnNewTag.addEventListener('confirm', () => { $.inpTag.value = wf.timestampTag(); this.readForm(); });
         $.btnBuild.addEventListener('confirm', () => this.build());

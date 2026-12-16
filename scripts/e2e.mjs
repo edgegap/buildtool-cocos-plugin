@@ -4,8 +4,8 @@
 //
 //   EDGEGAP_API_TOKEN=<token> node scripts/e2e.mjs --project <cocos project> [--deploy] [--check "<cmd> {url}"]
 //
-// A quick-start token gets the registry login from Edgegap. With a regular API token, also set
-// EDGEGAP_REGISTRY_PROJECT, EDGEGAP_REGISTRY_USERNAME and EDGEGAP_REGISTRY_TOKEN (dashboard: Container Registry).
+// Any API token works: the registry comes from POST /v3/container-registry and the push login is a
+// short-lived credential (POST /v3/container-registry/short-lived-credentials) deleted after the push.
 //
 //   --deploy   after the upload, start one test server near you and print its URL
 //   --check    a command to run against the server URL ({url} is replaced), e.g. a bot client;
@@ -19,7 +19,7 @@ import { fileURLToPath } from 'url';
 
 const require = createRequire(import.meta.url);
 const root = resolve(fileURLToPath(import.meta.url), '../..');
-const { EdgegapApi, NotQuickStartTokenError, manualRegistry } = require(join(root, 'dist/core/api.js'));
+const { EdgegapApi } = require(join(root, 'dist/core/api.js'));
 const wf = require(join(root, 'dist/core/workflow.js'));
 
 const arg = (n) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -38,19 +38,7 @@ if (problems.length) { problems.forEach((p) => console.error(`! ${p}`)); process
 
 const api = new EdgegapApi(token);
 log('== 1. Sign in');
-let reg;
-try {
-    reg = await api.verifyAndGetRegistry();
-} catch (e) {
-    if (!(e instanceof NotQuickStartTokenError)) throw e;
-    const env = process.env;
-    if (!env.EDGEGAP_REGISTRY_PROJECT || !env.EDGEGAP_REGISTRY_USERNAME || !env.EDGEGAP_REGISTRY_TOKEN) {
-        console.error(e.message + ' Set EDGEGAP_REGISTRY_PROJECT, EDGEGAP_REGISTRY_USERNAME and EDGEGAP_REGISTRY_TOKEN.');
-        process.exit(2);
-    }
-    log('regular API token: using the registry login from the environment');
-    reg = manualRegistry(env.EDGEGAP_REGISTRY_PROJECT, env.EDGEGAP_REGISTRY_USERNAME, env.EDGEGAP_REGISTRY_TOKEN);
-}
+const reg = await api.verifyAndGetRegistry();
 log(`registry ${reg.registryUrl}/${reg.project}`);
 
 log('== 2-3. Build and test locally');
