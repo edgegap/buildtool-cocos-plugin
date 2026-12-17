@@ -1,16 +1,16 @@
 // The plugin's steps, independent of the editor UI so scripts/e2e.mjs can run the same code headless.
 //
-//   1. Sign in        token -> registry login (verifyAndGetRegistry)
+//   1. Sign in        token -> registry (verifyAndGetRegistry)
 //   2. Build image    <serverDir>/Dockerfile -> registry.edgegap.com/<project>/<image>:<tag>
 //   3. Test locally   docker run -p <port>:<port>
-//   4. Upload         docker push, create the application if needed, create/update the version
+//   4. Upload         short-lived login, docker push, delete the login, create the application if needed, create/update the version
 //   5. Deploy         one server near you, wait until ready, print the URL; stop it
 //
 // A Cocos Creator game has no headless server build: its multiplayer server is a separate Node.js app
 // (Colyseus, Nakama runtime, a custom WebSocket server...). The plugin containerizes that folder.
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join, isAbsolute, resolve } from 'path';
-import { connectionUrl, DeploymentStatus, EdgegapApi, PortSpec, RegistryCredentials } from './api';
+import { connectionUrl, DeploymentStatus, EdgegapApi, PortSpec, RegistryInfo } from './api';
 import * as docker from './docker';
 
 export interface ServerConfig {
@@ -54,7 +54,7 @@ export function serverPath(projectDir: string, cfg: ServerConfig): string {
     return isAbsolute(cfg.serverDir) ? cfg.serverDir : resolve(projectDir, cfg.serverDir);
 }
 
-export function imageRef(reg: RegistryCredentials, cfg: ServerConfig): string {
+export function imageRef(reg: RegistryInfo, cfg: ServerConfig): string {
     return `${reg.registryUrl}/${reg.project}/${cfg.imageName}:${cfg.tag}`;
 }
 
@@ -102,7 +102,7 @@ export function writeDockerfileIfMissing(projectDir: string, cfg: ServerConfig):
     return file;
 }
 
-export async function buildImage(projectDir: string, cfg: ServerConfig, reg: RegistryCredentials, log: docker.LineLogger): Promise<string> {
+export async function buildImage(projectDir: string, cfg: ServerConfig, reg: RegistryInfo, log: docker.LineLogger): Promise<string> {
     await docker.dockerVersion();
     const dir = serverPath(projectDir, cfg);
     const ref = imageRef(reg, cfg);
@@ -117,7 +117,7 @@ export function localContainerName(cfg: ServerConfig): string {
 }
 
 /** Runs the image like a local server (no Edgegap environment), so it behaves as in development. */
-export async function testLocally(cfg: ServerConfig, reg: RegistryCredentials, log: docker.LineLogger): Promise<string> {
+export async function testLocally(cfg: ServerConfig, reg: RegistryInfo, log: docker.LineLogger): Promise<string> {
     const name = localContainerName(cfg);
     await docker.runLocal(imageRef(reg, cfg), name, cfg.port.port, { PORT: String(cfg.port.port) }, log);
     const scheme = cfg.port.protocol === 'WS' || cfg.port.protocol === 'WSS' ? 'ws' : cfg.port.protocol.startsWith('HTTP') ? 'http' : 'tcp';
@@ -131,11 +131,17 @@ export async function stopLocalTest(cfg: ServerConfig, log: docker.LineLogger): 
     log('Local container stopped.');
 }
 
-export async function upload(api: EdgegapApi, cfg: ServerConfig, reg: RegistryCredentials, log: docker.LineLogger): Promise<void> {
+export async function upload(api: EdgegapApi, cfg: ServerConfig, reg: RegistryInfo, log: docker.LineLogger): Promise<void> {
     const ref = imageRef(reg, cfg);
-    await docker.login(reg.registryUrl, reg.username, reg.token, log);
-    log(`Pushing ${ref}`);
-    await docker.push(ref, log);
+    const login = await api.issueRegistryLogin();
+    try {
+        await docker.login(reg.registryUrl, login.username, login.secret, log);
+        log(`Pushing ${ref}`);
+        await docker.push(ref, log);
+    } finally {
+        // The push login is short-lived; revoke it as soon as the push is over.
+        await api.deleteRegistryLogin(login.id).then(() => log('Registry login deleted.'), (e) => log(`Could not delete the registry login: ${e?.message || e}`));
+    }
     const app = await api.ensureApp(cfg.app);
     log(app === 'created' ? `Created application ${cfg.app}` : `Using application ${cfg.app}`);
     const v = await api.upsertVersion({

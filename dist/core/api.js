@@ -3,8 +3,7 @@
 // https://github.com/edgegap/buildtool-unity-plugin, https://github.com/edgegap/buildtool-godot-plugin
 // Uses the editor's built-in fetch (Cocos Creator 3.8 runs Electron 31 / Node 20), so no dependencies.
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.EdgegapApi = exports.NotQuickStartTokenError = exports.EdgegapApiError = exports.API_BASE = void 0;
-exports.manualRegistry = manualRegistry;
+exports.EdgegapApi = exports.EdgegapApiError = exports.API_BASE = void 0;
 exports.connectionUrl = connectionUrl;
 exports.API_BASE = 'https://api.edgegap.com';
 class EdgegapApiError extends Error {
@@ -17,18 +16,6 @@ class EdgegapApiError extends Error {
     }
 }
 exports.EdgegapApiError = EdgegapApiError;
-/** A valid API token that isn't a quick-start token: it can't read the registry login. */
-class NotQuickStartTokenError extends Error {
-    constructor() {
-        super('Token is valid, but it is not a quick-start token, so Edgegap does not hand it the registry login. ' +
-            'Copy Project, Username and Token from the dashboard\'s Container Registry page, or sign in with the one-click link.');
-    }
-}
-exports.NotQuickStartTokenError = NotQuickStartTokenError;
-/** Login for registry.edgegap.com as shown on the dashboard's Container Registry page. */
-function manualRegistry(project, username, token) {
-    return { registryUrl: 'registry.edgegap.com', project: project.trim(), username: username.trim(), token: token.trim() };
-}
 class EdgegapApi {
     auth;
     // Accepts the token as the dashboard shows it ("token <uuid>") or the bare UUID.
@@ -52,33 +39,37 @@ class EdgegapApi {
         return text ? JSON.parse(text) : {};
     }
     /**
-     * Checks the token and returns the push login for this organization's registry.edgegap.com project.
-     * Only a quick-start token (the one-click sign-in link, as in the Unity and Godot plugins) gets the
-     * registry login; a regular API token throws NotQuickStartTokenError, and the developer copies the
-     * login from the dashboard's Container Registry page instead.
+     * Checks the token and returns the organization's registry (host and project), creating the
+     * registry first if the organization has none (POST /v3/container-registry is safe to repeat).
+     * Any API token works: the push login comes from issueRegistryLogin().
      */
     async verifyAndGetRegistry() {
+        const c = await this.request('POST', '/v3/container-registry', undefined, 'Container registry');
+        const info = {
+            registryUrl: String(c.registry_host || 'registry.edgegap.com').replace(/^https?:\/\//, '').replace(/\/+$/, ''),
+            project: String(c.project || ''),
+        };
+        if (!info.project)
+            throw new Error('Edgegap returned no registry project for this organization.');
+        return info;
+    }
+    /** A short-lived push login (24 h). Delete it with deleteRegistryLogin() once the push is done. */
+    async issueRegistryLogin(label = 'cocos-plugin') {
+        const c = await this.request('POST', '/v3/container-registry/short-lived-credentials', { label }, 'Registry login');
+        if (!c.id || !c.username || !c.secret)
+            throw new Error('Edgegap returned an incomplete registry login.');
+        return { id: String(c.id), username: String(c.username), secret: String(c.secret) };
+    }
+    /** The registry refuses the login right away. A login that is already gone (404) is fine. */
+    async deleteRegistryLogin(id) {
         try {
-            await this.request('POST', '/v1/wizard/init-quick-start', { source: 'unity' }, 'Token check');
+            await this.request('DELETE', `/v3/container-registry/short-lived-credentials/${encodeURIComponent(id)}`, undefined, 'Delete registry login');
         }
         catch (e) {
-            if (e instanceof EdgegapApiError && e.status === 403 && /quick start/i.test(e.body)) {
-                await this.verifyToken();
-                throw new NotQuickStartTokenError();
-            }
+            if (e instanceof EdgegapApiError && e.status === 404)
+                return;
             throw e;
         }
-        const c = await this.request('GET', '/v1/wizard/registry-credentials', undefined, 'Registry credentials');
-        const creds = {
-            registryUrl: String(c.registry_url || 'registry.edgegap.com').replace(/^https?:\/\//, '').replace(/\/+$/, ''),
-            project: String(c.project || ''),
-            username: String(c.username || ''),
-            token: String(c.token || c.password || ''),
-        };
-        if (!creds.project || !creds.username || !creds.token) {
-            throw new Error('Edgegap returned incomplete registry credentials. Sign out and sign in again.');
-        }
-        return creds;
     }
     /** Any valid API token passes; throws EdgegapApiError (401) otherwise. */
     async verifyToken() {
@@ -108,8 +99,9 @@ class EdgegapApi {
             docker_repository: v.registry.registryUrl,
             docker_image: v.image,
             docker_tag: v.tag,
-            private_username: v.registry.username,
-            private_token: v.registry.token,
+            // The organization's own registry: Edgegap pulls with its Edgegap registry profile, so no
+            // login is stored on the version (and the short-lived push login can be deleted after the push).
+            registry_profile: 'Edgegap',
             req_cpu: v.cpuUnits,
             req_memory: v.memoryMb,
             max_duration: v.maxDurationMinutes,

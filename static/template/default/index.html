@@ -10,27 +10,8 @@
                 <ui-input id="inp-token" slot="content" password placeholder="token xxxxxxxx-xxxx-..."></ui-input>
             </ui-prop>
             <div class="row end">
-                <ui-link id="link-token" tooltip="One-click sign-in: gives a quick-start token, which also unlocks the registry login">Get a token</ui-link>
+                <ui-link id="link-token" tooltip="One-click sign-in: shows an API token to paste here">Get a token</ui-link>
                 <ui-button id="btn-sign-in" type="primary">Verify and sign in</ui-button>
-            </div>
-            <div id="registry-manual" class="hidden">
-                <div class="row"><ui-label class="hint">This token can't read the registry login. Copy it from the dashboard's Container Registry page:</ui-label></div>
-                <ui-prop>
-                    <ui-label slot="label">Project</ui-label>
-                    <ui-input id="inp-reg-project" slot="content" placeholder="edgegap-xxxxxxxx"></ui-input>
-                </ui-prop>
-                <ui-prop>
-                    <ui-label slot="label">Username</ui-label>
-                    <ui-input id="inp-reg-user" slot="content"></ui-input>
-                </ui-prop>
-                <ui-prop>
-                    <ui-label slot="label">Registry token</ui-label>
-                    <ui-input id="inp-reg-token" slot="content" password></ui-input>
-                </ui-prop>
-                <div class="row end">
-                    <ui-link id="link-registry">Open the dashboard</ui-link>
-                    <ui-button id="btn-reg-save" type="primary">Use this registry login</ui-button>
-                </div>
             </div>
         </div>
         <div id="signed-in" class="hidden">

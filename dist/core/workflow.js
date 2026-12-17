@@ -51,10 +51,10 @@ exports.deployAndWait = deployAndWait;
 exports.readJson = readJson;
 // The plugin's steps, independent of the editor UI so scripts/e2e.mjs can run the same code headless.
 //
-//   1. Sign in        token -> registry login (verifyAndGetRegistry)
+//   1. Sign in        token -> registry (verifyAndGetRegistry)
 //   2. Build image    <serverDir>/Dockerfile -> registry.edgegap.com/<project>/<image>:<tag>
 //   3. Test locally   docker run -p <port>:<port>
-//   4. Upload         docker push, create the application if needed, create/update the version
+//   4. Upload         short-lived login, docker push, delete the login, create the application if needed, create/update the version
 //   5. Deploy         one server near you, wait until ready, print the URL; stop it
 //
 // A Cocos Creator game has no headless server build: its multiplayer server is a separate Node.js app
@@ -169,9 +169,16 @@ async function stopLocalTest(cfg, log) {
 }
 async function upload(api, cfg, reg, log) {
     const ref = imageRef(reg, cfg);
-    await docker.login(reg.registryUrl, reg.username, reg.token, log);
-    log(`Pushing ${ref}`);
-    await docker.push(ref, log);
+    const login = await api.issueRegistryLogin();
+    try {
+        await docker.login(reg.registryUrl, login.username, login.secret, log);
+        log(`Pushing ${ref}`);
+        await docker.push(ref, log);
+    }
+    finally {
+        // The push login is short-lived; revoke it as soon as the push is over.
+        await api.deleteRegistryLogin(login.id).then(() => log('Registry login deleted.'), (e) => log(`Could not delete the registry login: ${e?.message || e}`));
+    }
     const app = await api.ensureApp(cfg.app);
     log(app === 'created' ? `Created application ${cfg.app}` : `Using application ${cfg.app}`);
     const v = await api.upsertVersion({
